@@ -77,5 +77,18 @@
     "properties_filter_placeholder": "Eigenschaften filtern...",
     "properties_select_placeholder": "Eigenschaft auswählen...",
     "apply_property_button": "Anwenden",
-    "property_value_placeholder": "Wert"
+    "property_value_placeholder": "Wert",
+    "favorites": "Favoriten",
+    "reverse_order": "Reihenfolge umkehren",
+    "playing": "Aktiv",
+    "double_click": "Doppelklick zum Anwenden und Speichern",
+    "starting": "Wird gestartet…",
+    "stop_error": "Fehler beim Beenden. Protokoll prüfen.",
+    "unmute": "Ton einschalten",
+    "react_output": "Web-Hintergründe auf Systemton reagieren lassen",
+    "react_hint": "Gibt Frequenzpegel des Stereoausgangs weiter. Kein Mikrofon.",
+    "idle_visuals": "Animation bei Stille anzeigen",
+    "idle_hint": "Zeigt Balken oder ein Hintergrundvideo in den beiden eigenständigen Visualisierern.",
+    "sort_title": "Name",
+    "sort_date": "Abodatum"
 }

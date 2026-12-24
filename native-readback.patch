@@ -1,0 +1,14 @@
+--- a/src/WallpaperEngine/Application/WallpaperApplication.cpp
++++ b/src/WallpaperEngine/Application/WallpaperApplication.cpp
+@@ -573,6 +573,11 @@
+ 	const int vpWidth = viewport->viewport.z - viewport->viewport.x;
+ 	const int vpHeight = viewport->viewport.w - viewport->viewport.y;
+ 
++	// Keep earlier render errors separate from errors caused by the capture.
++	for (GLenum pending = glGetError (); pending != GL_NO_ERROR; pending = glGetError ()) {
++	    sLog.error ("OpenGL error before capture on ", screen, ": ", pending);
++	}
++
+ 	// bind the wallpaper's FBO to read from it directly
+ 	// this is more reliable than the default framebuffer on some drivers (NVIDIA/Wayland)
+ 	glBindFramebuffer (GL_FRAMEBUFFER, wallpaper->getWallpaperFramebuffer ());

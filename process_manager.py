@@ -1,6 +1,9 @@
 import os
 import pathlib
 import shlex
+from compat import desktop_player, prepare_scene
+from contextlib import ExitStack
+from datetime import datetime
 import subprocess
 import time
 import logging
@@ -12,14 +15,26 @@ LOG_FILE = LOG_DIR / "wallpaperengine.log"
 
 class WallpaperProcessManager:
     def __init__(self):
+        self.web_audio = False
+        self.idle_visuals = False
+        self._resources = ExitStack()
         self._proc = None
         self._log_path = None
         self._log_handle = None
         self._expected_stop = False
 
     def start(self, cmd):
-        self._expected_stop = False
-        self._proc, self._log_path, self._log_handle = start_wallpaper_process(cmd)
+        with ExitStack() as resources:
+            player_cmd = desktop_player(cmd, self.web_audio, self.idle_visuals)
+            prepare_scene(player_cmd, resources)
+            if self._proc is not None:
+                self.stop()
+            self._expected_stop = False
+            self._proc, self._log_path, self._log_handle = start_wallpaper_process(cmd, player_cmd)
+            self._resources = resources.pop_all()
+            self._day_command = (list(cmd) if '--bg' in cmd and '--screen-root' in cmd
+                                 and cmd[cmd.index('--bg') + 1] == '2273022067' else None)
+            self._hour = datetime.now().hour
         return self._proc
 
     def stop(self, timeout=1):
@@ -28,6 +43,7 @@ class WallpaperProcessManager:
         self._proc = None
         self._log_handle = None
         self._log_path = None
+        self._resources.close()
         return stopped
 
     def is_running(self):
@@ -41,8 +57,15 @@ class WallpaperProcessManager:
             return None
         returncode = self._proc.poll()
         if returncode is None:
+            if self._day_command and self._hour != datetime.now().hour:
+                try:
+                    self.start(self._day_command)
+                except (OSError, ValueError):
+                    self._day_command = None
+                    logging.exception("Could not refresh time-of-day layers")
             return None
         close_log_handle(self._log_handle)
+        self._resources.close()
         log_path = self._log_path
         expected = self._expected_stop
         self._proc = None
@@ -54,9 +77,6 @@ class WallpaperProcessManager:
             "log_path": log_path,
             "expected": expected,
         }
-
-    def kill_external(self, process_name):
-        return kill_external_wallpapers(process_name, ignore_pid=os.getpid())
 
 
 def ensure_log_dir():
@@ -86,11 +106,24 @@ def close_log_handle(log_handle):
         pass
 
 
-def start_wallpaper_process(cmd):
+def web_environment(player_cmd):
+    """Keep WebEngine compositing changes local to affected players."""
+    if (len(player_cmd) >= 3 and pathlib.Path(player_cmd[0]).name == 'web-player'
+            and pathlib.Path(player_cmd[2]).parent.name in {'838533010', '3852177489'}
+            and 'QTWEBENGINE_CHROMIUM_FLAGS' not in os.environ):
+        return dict(os.environ, QTWEBENGINE_CHROMIUM_FLAGS='--disable-gpu-compositing')
+    return None
+
+
+def start_wallpaper_process(cmd, player_cmd):
     log_path, log_handle = open_wallpaper_log(cmd)
+    if player_cmd != cmd:
+        log_handle.write("Compatibility player: " + pathlib.Path(player_cmd[0]).name + "\n")
+        log_handle.flush()
     try:
         proc = subprocess.Popen(
-            cmd,
+            player_cmd,
+            env=web_environment(player_cmd),
             stdout=log_handle,
             stderr=subprocess.STDOUT,
             text=True,
@@ -105,39 +138,24 @@ def stop_process(proc, log_handle=None, timeout=1):
     if proc is None:
         close_log_handle(log_handle)
         return False
-    stopped = False
+    reason = None
     try:
-        proc.terminate()
-        proc.wait(timeout=timeout)
-        stopped = True
-    except Exception:
-        try:
-            proc.kill()
-            proc.wait(timeout=timeout)
-            stopped = True
-        except Exception:
-            stopped = False
-    close_log_handle(log_handle)
-    return stopped
-
-
-def kill_external_wallpapers(process_name, ignore_pid=None):
-    try:
-        cmd = ["pgrep", "-f", process_name]
-        result = subprocess.run(cmd, capture_output=True, text=True)
-        if result.returncode != 0:
-            return 0
-        killed = 0
-        for pid_str in result.stdout.splitlines():
-            try:
-                pid = int(pid_str)
-                if ignore_pid is not None and pid == ignore_pid:
-                    continue
-                os.kill(pid, 15)
-                killed += 1
-            except (ValueError, ProcessLookupError):
-                continue
-        return killed
-    except Exception as e:
-        logging.error("Failed to kill external wallpapers: %s", e)
-        return 0
+        if len(proc.args) > 1 and str(proc.args[1]).endswith("/legacy.py"):
+            timeout = max(timeout, 5)
+        if proc.poll() is None:
+            proc.terminate()
+        code = proc.wait(timeout=timeout)
+        if code == 0:
+            return True
+        reason = f"Player exit code {code}"
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
+        reason = "Player timed out and required a forced stop"
+    except OSError as exc:
+        reason = str(exc)
+    finally:
+        if log_handle and reason:
+            log_handle.write(reason + "\n")
+        close_log_handle(log_handle)
+    return False

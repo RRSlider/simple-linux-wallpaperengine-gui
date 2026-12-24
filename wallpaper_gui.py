@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
 
 import sys
+import tempfile
+import shlex
+from pathlib import Path
+from library_ui import LibraryUI, STYLE, icon
+from compat import desktop_player, resolve, read, model_only_project, MODEL_NOTICE
 import os
 import glob
 import json
@@ -13,16 +18,34 @@ import argparse
 
 from watchdog.observers import Observer
 from watchdog.events import FileSystemEventHandler
-from PyQt6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
-                             QPushButton, QLabel, QLineEdit, QCheckBox, QSlider, QComboBox,
-                             QStackedWidget, QListWidget, QListWidgetItem, QSystemTrayIcon,
-                             QMenu, QFrame, QSizePolicy, QGraphicsDropShadowEffect,
-                             QStyledItemDelegate, QStyle, QStyleOptionSlider, QFileDialog)
-from PyQt6.QtCore import Qt, QSize, QThread, pyqtSignal, QObject, QTimer, QRect, QPropertyAnimation, QEasingCurve, QVariant, QUrl
-from PyQt6.QtGui import QFont, QIcon, QPixmap, QImage, QAction, QColor, QPainter, QDesktopServices
+from PyQt6.QtWidgets import (
+    QApplication,
+    QMainWindow,
+    QVBoxLayout,
+    QHBoxLayout,
+    QPushButton,
+    QLabel,
+    QLineEdit,
+    QCheckBox,
+    QSlider,
+    QComboBox,
+    QListWidgetItem,
+    QSystemTrayIcon,
+    QMenu,
+    QFrame,
+    QSizePolicy,
+    QStyle,
+    QFileDialog,
+)
+from PyQt6.QtCore import Qt, QThread, pyqtSignal, QObject, QTimer, QUrl
+from PyQt6.QtGui import QIcon, QPixmap, QAction, QDesktopServices
 from process_manager import WallpaperProcessManager
 
-CONFIG_FILE = pathlib.Path(os.getenv("XDG_CONFIG_HOME", os.path.expanduser("~/.config"))) / "linux-wallpaperengine-gui" / "wpe_gui_config.json"
+CONFIG_FILE = (
+    pathlib.Path(os.getenv("XDG_CONFIG_HOME", os.path.expanduser("~/.config")))
+    / "linux-wallpaperengine-gui"
+    / "wpe_gui_config.json"
+)
 LOCALE_DIR = (pathlib.Path(__file__).parent / "locales").absolute()
 
 MACOS_DARK = """
@@ -64,100 +87,70 @@ QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none;
 QLabel#PreviewBox { background-color: #1E1E1E; border: 1px solid #3A3A3A; border-radius: 16px; color: #666666; }
 """
 
+
 class Worker(QObject):
     finished = pyqtSignal(object)
+
     def __init__(self, func, *args, **kwargs):
         super().__init__()
         self.func = func
         self.args = args
         self.kwargs = kwargs
+
     def run(self):
-        result = self.func(*self.args, **self.kwargs)
+        try:
+            result = self.func(*self.args, **self.kwargs)
+        except Exception as exc:
+            result = exc
         self.finished.emit(result)
+
 
 class I18n:
     def __init__(self):
         self.locale_data = {}
         self.current_code = "en"
         self.available_languages = {
-            "en": "English", "ru": "Русский", "de": "Deutsch",
-            "uk": "Українська", "es": "Español", "fr": "Français"
+            "en": "English",
+            "ru": "Русский",
+            "de": "Deutsch",
+            "uk": "Українська",
+            "es": "Español",
+            "fr": "Français",
         }
+
     def load(self, code):
         try:
-            with open(os.path.join(LOCALE_DIR, f"{code}.json"), 'r', encoding='utf-8') as f:
+            with open(
+                os.path.join(LOCALE_DIR, f"{code}.json"), "r", encoding="utf-8"
+            ) as f:
                 self.locale_data = json.load(f)
             self.current_code = code
             return True
-        except: return False
+        except:
+            return False
+
     def get(self, key, **kwargs):
         text = self.locale_data.get(key, key)
-        if kwargs: return text.format(**kwargs)
+        if kwargs:
+            return text.format(**kwargs)
         return text
 
-class WallpaperDelegate(QStyledItemDelegate):
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.scales = {}
-        self.current_scales = {}
-        self.timer = QTimer()
-        self.timer.timeout.connect(self.update_animations)
-        self.timer.start(10)
-
-    def update_animations(self):
-        changed = False
-        step = 0.02
-        for index_ptr, target in self.scales.items():
-            curr = self.current_scales.get(index_ptr, 1.0)
-            if abs(curr - target) > 0.001:
-                if curr < target:
-                    self.current_scales[index_ptr] = min(curr + step, target)
-                else:
-                    self.current_scales[index_ptr] = max(curr - step, target)
-                changed = True
-
-        if changed and self.parent():
-            self.parent().viewport().update()
-
-    def paint(self, painter, option, index):
-        painter.save()
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-
-
-        idx_id = index.row()
-
-
-        is_hovered = option.state & QStyle.StateFlag.State_MouseOver
-        self.scales[idx_id] = 1.15 if is_hovered else 1.0
-
-
-        scale = self.current_scales.get(idx_id, 1.0)
-
-        if scale > 1.0:
-            painter.translate(option.rect.center())
-            painter.scale(scale, scale)
-            painter.translate(-option.rect.center())
-
-
-            if is_hovered:
-                shadow_color = QColor(0, 0, 0, 0)
-                painter.setPen(Qt.PenStyle.NoPen)
-                painter.setBrush(shadow_color)
-                painter.drawRoundedRect(option.rect.adjusted(2, 2, 2, 2), 5, 5)
-
-        super().paint(painter, option, index)
-        painter.restore()
 
 class WallpaperChangeHandler(FileSystemEventHandler):
     def __init__(self, signal):
         self.signal = signal
 
     def on_any_event(self, event):
-        if event.is_directory:
+        if event.is_directory or event.event_type not in (
+            "created",
+            "deleted",
+            "modified",
+            "moved",
+        ):
             return
         # Trigger update on file changes (creation, deletion, modification)
         self.signal.emit()
+
 
 class LibraryWatcher(QObject):
     # Signal to notify the app that the library needs refreshing (debounced)
@@ -209,24 +202,29 @@ class LibraryWatcher(QObject):
             print(f"Failed to start observer: {e}")
 
     def stop(self):
+        self.timer.stop()
         if self.observer.is_alive():
             self.observer.stop()
             self.observer.join()
 
 
 class ClickableSlider(QSlider):
-
     def mousePressEvent(self, signal):
 
         if signal.button() == Qt.MouseButton.LeftButton:
             offset = 5
-            value = QStyle.sliderValueFromPosition(self.minimum() - offset, self.maximum() + offset,
-                                                   signal.pos().x(), self.width())
+            value = QStyle.sliderValueFromPosition(
+                self.minimum() - offset,
+                self.maximum() + offset,
+                signal.pos().x(),
+                self.width(),
+            )
             self.setValue(value)
 
         super().mousePressEvent(signal)
 
-class WallpaperApp(QMainWindow):
+
+class WallpaperApp(LibraryUI, QMainWindow):
     def __init__(self):
         super().__init__()
         self.i18n = I18n()
@@ -235,15 +233,25 @@ class WallpaperApp(QMainWindow):
         self.load_config_data()
         self.i18n.load(self.config.get("current_language", "en"))
         self._ = self.i18n.get
-        self.setWindowTitle(f"{self._('app_title')} [build: props-ui-1]")
-        self.setFixedSize(900, 900)
+        self.setWindowTitle(self._("app_title"))
+        QApplication.setApplicationName("Simple Wallpaper Engine")
+        QApplication.setApplicationDisplayName("Simple Wallpaper Engine")
+        QApplication.setDesktopFileName("simple-wallpaper-engine")
+        app_icon = QIcon(str(Path(__file__).with_name("simple-wallpaper-engine.svg")))
+        QApplication.setWindowIcon(app_icon)
+        self.setWindowIcon(app_icon)
+        self.resize(936, 820)
+        self.setMinimumSize(760, 590)
+        self.jobs = {}
+        self.quitting = False
+        self.rescan = False
+        self.prop_generation = 0
+        self.pending_playback = None
+        self.covers = {}
+        self.manual_dirs = set(self.config.get("library_dirs", []))
         self.setup_ui()
         self.apply_theme()
-        self.apply_config_ui()
         self.setup_tray()
-        self.start_scan()
-        self.stack.setCurrentIndex(1)
-        self.nav_bar.setCurrentRow(1)
         self.screens = self.detect_screens()
         for s in self.screens:
             self.screen_combo.addItem(s["name"], s)
@@ -253,7 +261,7 @@ class WallpaperApp(QMainWindow):
         self.watcher = LibraryWatcher()
         self.watcher.library_changed.connect(self.on_library_changed_auto)
 
-        QTimer.singleShot(500, self.restore_last_wallpaper)
+        self.start_scan()
 
         self.wallpaper_proc_manager = WallpaperProcessManager()
         self.wallpaper_watchdog = QTimer()
@@ -261,57 +269,11 @@ class WallpaperApp(QMainWindow):
         self.wallpaper_watchdog.timeout.connect(self.check_wallpaper_process)
         self.wallpaper_watchdog.start()
 
+        self.sync_audio_controls()
+        self.restore_last_wallpaper()
+
     def on_library_changed_auto(self):
-        # Trigger a scan if one isn't already running
-        if self.btn_scan.isEnabled():
-            self.start_scan()
-
-    def setup_ui(self):
-        main_widget = QWidget()
-        self.setCentralWidget(main_widget)
-        main_layout = QVBoxLayout(main_widget)
-        main_layout.setContentsMargins(0, 0, 0, 0)
-        main_layout.setSpacing(0)
-
-        self.nav_container = QFrame()
-        self.nav_container.setObjectName("NavContainer")
-        self.nav_container.setFixedHeight(50)
-        nav_layout = QHBoxLayout(self.nav_container)
-        nav_layout.setContentsMargins(245, 0, 0, 0)
-        nav_layout.setSpacing(0)
-
-        self.nav_bar = QListWidget()
-        self.nav_bar.setObjectName("Sidebar")
-        self.nav_bar.setFlow(QListWidget.Flow.LeftToRight)
-        self.nav_bar.setFixedWidth(600)
-        self.nav_bar.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.nav_bar.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.nav_bar.addItems(["Control", "Library"])
-        for i in range(self.nav_bar.count()):
-            item = self.nav_bar.item(i)
-            item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-            item.setSizeHint(QSize(200, 32))
-
-        self.nav_bar.currentRowChanged.connect(self.switch_page)
-
-        nav_layout.addStretch()
-        nav_layout.addWidget(self.nav_bar)
-        nav_layout.addStretch()
-        nav_layout.addSpacing(250)
-
-        main_layout.addWidget(self.nav_container)
-
-        self.stack = QStackedWidget()
-        main_layout.addWidget(self.stack)
-        self.page_control = QWidget()
-        self.setup_control_page()
-        self.stack.addWidget(self.page_control)
-        self.page_library = QWidget()
-        self.setup_library_page()
-        self.stack.addWidget(self.page_library)
-        self.status_bar = self.statusBar()
-        self.status_bar.showMessage("Ready")
-        self.status_bar.hide()
+        self.start_scan()
 
     def setup_control_page(self):
         layout = QVBoxLayout(self.page_control)
@@ -340,10 +302,19 @@ class WallpaperApp(QMainWindow):
         self.chk_no_proc.clicked.connect(self.run_wallpaper)
         l = card_audio.layout()
         l.addWidget(self.chk_silent)
-        l.addWidget(self.create_label("volume_label"))
+        self.volume_label = self.create_label("volume_label")
+        l.addWidget(self.volume_label)
+        self.slider_volume.valueChanged.connect(self.value_labels)
         l.addWidget(self.slider_volume)
         l.addWidget(self.chk_no_automute)
         l.addWidget(self.chk_no_proc)
+        self.web_audio = QCheckBox()
+        self.idle_visuals = QCheckBox()
+        self.web_audio.clicked.connect(self.run_wallpaper)
+        self.idle_visuals.clicked.connect(self.run_wallpaper)
+        self.chk_no_proc.toggled.connect(self.sync_audio_controls)
+        l.addWidget(self.web_audio)
+        l.addWidget(self.idle_visuals)
         card_perf = self.create_card(h_layout, "perf_frame")
         self.slider_fps = ClickableSlider(Qt.Orientation.Horizontal)
         self.slider_fps.setRange(10, 144)
@@ -356,26 +327,29 @@ class WallpaperApp(QMainWindow):
         self.chk_fs_pause = QCheckBox("no_fullscreen_pause_checkbox")
         self.chk_fs_pause.clicked.connect(self.run_wallpaper)
         l = card_perf.layout()
-        l.addWidget(self.create_label("fps_label"))
+        self.fps_label = self.create_label("fps_label")
+        l.addWidget(self.fps_label)
+        self.slider_fps.valueChanged.connect(self.value_labels)
         l.addWidget(self.slider_fps)
         l.addWidget(self.chk_mouse)
         l.addWidget(self.chk_parallax)
         l.addWidget(self.chk_fs_pause)
         card_adv = self.create_card(layout, "adv_frame")
         self.combo_scaling = QComboBox()
-        self.combo_scaling.addItems(['default', 'stretch', 'fit', 'fill'])
-        if "scale" in self.config:
-            self.combo_scaling.setCurrentText(self.config["scale"])
+        # Default native scaling can clamp 16:9 edges on 16:10 screens.
+        # Migrate the old implicit choice. Keep any explicit setting on reload.
+        self.combo_scaling.addItems(["fill", "fit", "stretch", "default"])
+        scale = self.config.get("scale", "fill")
+        if scale != "default" or self.config.get("renderer_default") is True:
+            self.combo_scaling.setCurrentText(scale)
         self.combo_scaling.currentTextChanged.connect(self.run_wallpaper)
         self.combo_clamp = QComboBox()
-        self.combo_clamp.addItems(['clamp', 'border', 'repeat'])
+        self.combo_clamp.addItems(["clamp", "border", "repeat"])
         if "clamp" in self.config:
             self.combo_clamp.setCurrentText(self.config["clamp"])
         self.combo_clamp.currentTextChanged.connect(self.run_wallpaper)
-        self.chk_windowed_mode = QCheckBox("windowed_mode_checkbox")
-        self.chk_windowed_mode.clicked.connect(self.run_wallpaper)
         self.input_custom_args = QLineEdit()
-        self.input_custom_args.setPlaceholderText("--window 0x0x1280x720")
+        self.input_custom_args.setPlaceholderText("--layer bottom")
 
         self.combo_lang = QComboBox()
         self.combo_lang.currentTextChanged.connect(self.change_lang)
@@ -383,14 +357,24 @@ class WallpaperApp(QMainWindow):
         self.add_form_row(card_adv, "language_label", self.combo_lang)
         self.add_form_row(card_adv, "scaling_label", self.combo_scaling)
         self.add_form_row(card_adv, "clamp_label", self.combo_clamp)
-        card_adv.layout().addWidget(self.chk_windowed_mode)
+        # A normal window bypasses the KDE Wayland desktop players.
+        self.chk_windowed_mode = None
+        kde_wayland = os.getenv("WAYLAND_DISPLAY") and "KDE" in os.getenv(
+            "XDG_CURRENT_DESKTOP", ""
+        ).upper().split(":")
+        if not kde_wayland:
+            self.chk_windowed_mode = QCheckBox("windowed_mode_checkbox")
+            self.chk_windowed_mode.clicked.connect(self.run_wallpaper)
+            card_adv.layout().addWidget(self.chk_windowed_mode)
 
-        self.lbl_kwin_hint = QLabel("kwin_hint")
-        self.lbl_kwin_hint.setWordWrap(True)
-        self.lbl_kwin_hint.setStyleSheet("color: #888; font-size: 11px; margin-left: 24px; margin-bottom: 8px;")
-        self.lbl_kwin_hint.setVisible(False)
-        self.chk_windowed_mode.toggled.connect(self.lbl_kwin_hint.setVisible)
-        card_adv.layout().addWidget(self.lbl_kwin_hint)
+            self.lbl_kwin_hint = QLabel("kwin_hint")
+            self.lbl_kwin_hint.setWordWrap(True)
+            self.lbl_kwin_hint.setStyleSheet(
+                "color: #888; font-size: 11px; margin-left: 24px; margin-bottom: 8px;"
+            )
+            self.lbl_kwin_hint.setVisible(False)
+            self.chk_windowed_mode.toggled.connect(self.lbl_kwin_hint.setVisible)
+            card_adv.layout().addWidget(self.lbl_kwin_hint)
 
         props_controls = QHBoxLayout()
         props_controls.setSpacing(10)
@@ -400,15 +384,19 @@ class WallpaperApp(QMainWindow):
         self.properties_type.setStyleSheet("color: #A5A5A5;")
         self.properties_combo = QComboBox()
         self.properties_combo.setEditable(False)
-        self.properties_combo.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.properties_combo.setSizePolicy(
+            QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
+        )
         self.properties_combo.setMinimumWidth(280)
         self.properties_combo.addItem(self._("properties_select_placeholder"), None)
         self.properties_combo.currentIndexChanged.connect(self.on_property_selected)
         self.properties_value = QLineEdit()
         self.properties_value.setPlaceholderText(self._("property_value_placeholder"))
-        self.properties_value.editingFinished.connect(self.apply_property_value)
+        self.properties_value.returnPressed.connect(self.apply_property_value)
         self.properties_value.setMinimumWidth(240)
-        self.properties_value.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.properties_value.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
+        )
         self.btn_load_props = QPushButton("load_properties_button")
         self.btn_load_props.clicked.connect(self.load_properties)
         self.btn_apply_prop = QPushButton("apply_property_button")
@@ -453,78 +441,6 @@ class WallpaperApp(QMainWindow):
         btn_layout.addWidget(self.btn_stop)
         layout.addStretch()
 
-    def setup_library_page(self):
-        layout = QVBoxLayout(self.page_library)
-        layout.setContentsMargins(12, 24, 0, 0)
-        layout.setSpacing(0)
-        push_buttons_layout = QHBoxLayout()
-        push_buttons_layout.setContentsMargins(165, 0, 0, 0)
-        push_buttons_layout.setAlignment(Qt.AlignmentFlag.AlignLeft)
-        header = QHBoxLayout()
-        self.btn_scan = QPushButton("scan_local_wallpapers_button")
-        self.btn_scan.clicked.connect(self.start_scan)
-        self.btn_scan.setFixedSize(160, 200)
-        self.btn_scan.setCursor(Qt.CursorShape.PointingHandCursor)
-        push_buttons_layout.addWidget(self.btn_scan)
-        push_buttons_layout.addSpacing(25)
-        self.btn_set_library = QPushButton("set_wallpaper_button")
-        self.btn_set_library.clicked.connect(self.run_wallpaper)
-        self.btn_set_library.setFixedSize(160, 200)
-        self.btn_set_library.setObjectName("PrimaryButton")
-        self.btn_set_library.setCursor(Qt.CursorShape.PointingHandCursor)
-        push_buttons_layout.addWidget(self.btn_set_library)
-        self.btn_select_folder = QPushButton("select_folder_button")
-        self.btn_select_folder.clicked.connect(self.manual_scan)
-        self.btn_select_folder.setFixedSize(160, 200)
-        self.btn_select_folder.setCursor(Qt.CursorShape.PointingHandCursor)
-        push_buttons_layout.addSpacing(25)
-        push_buttons_layout.addWidget(self.btn_select_folder)
-        layout.addLayout(push_buttons_layout)
-        layout.addLayout(header)
-        
-        self.search_input = QLineEdit()
-        self.search_input.setPlaceholderText(self._("search_placeholder"))
-        self.search_input.textChanged.connect(self.filter_wallpapers)
-        self.search_input.setFixedWidth(350)
-        self.sorting_type = QComboBox()
-        self.sorting_type.addItems(["Name", "Subscription Date"])
-        self.sorting_type.setFixedWidth(150)
-        self.sorting_type.setStyleSheet("text-align: left;")
-        self.sort_reversed_state = False
-        self.sorting_type.currentTextChanged.connect(self.on_sort_change)
-        self.btn_reverse_sorted = QPushButton("↑")
-        self.btn_reverse_sorted.setFixedSize(50, 50)
-        self.btn_reverse_sorted.setStyleSheet("background-color: None; font-size: 22px;")
-        self.btn_reverse_sorted.clicked.connect(self.reverse_sorted)
-        search_layout = QHBoxLayout()
-        search_layout.setSpacing(0)
-        search_layout.setContentsMargins(64,10,0,0)
-        search_layout.addWidget(self.search_input)
-        search_layout.addSpacing(183)
-        search_layout.addWidget(self.btn_reverse_sorted)
-        search_layout.addWidget(self.sorting_type)
-        search_layout.setAlignment(Qt.AlignmentFlag.AlignLeft)
-        layout.addLayout(search_layout)
-
-        self.list_wallpapers = QListWidget()
-        self.list_wallpapers.setMovement(QListWidget.Movement.Static)
-        self.list_wallpapers.setObjectName("WallpaperGrid")
-        self.list_wallpapers.setViewMode(QListWidget.ViewMode.IconMode)
-        self.list_wallpapers.setResizeMode(QListWidget.ResizeMode.Adjust)
-        self.list_wallpapers.setGridSize(QSize(190, 250))
-        self.list_wallpapers.setSpacing(100)
-        self.list_wallpapers.setWordWrap(True)
-        self.list_wallpapers.setIconSize(QSize(150, 170))
-        self.list_wallpapers.setItemDelegate(WallpaperDelegate(self.list_wallpapers))
-        self.list_wallpapers.setMouseTracking(True)
-        self.list_wallpapers.itemClicked.connect(self.on_wallpaper_selected)
-        self.list_wallpapers.itemDoubleClicked.connect(self.run_wallpaper)
-        self.list_wallpapers.setItemAlignment(Qt.AlignmentFlag.AlignCenter)
-        wallpapers_layout = QVBoxLayout()
-        wallpapers_layout.addWidget(self.list_wallpapers)
-        wallpapers_layout.setContentsMargins(50,0,0,0)
-        layout.addLayout(wallpapers_layout)
-
     def create_label(self, text_key):
         lbl = QLabel(self._(text_key))
         self.translatable_labels.append((lbl, text_key))
@@ -550,12 +466,40 @@ class WallpaperApp(QMainWindow):
         card.layout().addLayout(h)
 
     def apply_theme(self):
-        self.setStyleSheet(MACOS_DARK)
+        self.setStyleSheet(MACOS_DARK + STYLE)
+
+    def value_labels(self):
+        for label, key, slider in [
+            (self.volume_label, "volume_label", self.slider_volume),
+            (self.fps_label, "fps_label", self.slider_fps),
+        ]:
+            label.setText(
+                f"{self._(key).split(' (')[0].rstrip(':')}   {slider.value()}"
+            )
 
     def update_texts(self):
-        items = ["control_tab", "local_library_tab"]
-        for i, key in enumerate(items):
-            self.nav_bar.item(i).setText(self._(key))
+        self.setWindowTitle(self._("app_title"))
+        if hasattr(self, "tray_menu"):
+            self.tray.setToolTip(self.windowTitle())
+        self.switch_page(self.stack.currentIndex())
+        self.only_favorites.setText(self._("favorites"))
+        self.web_audio.setText(self._("react_output"))
+        self.web_audio.setToolTip(self._("react_hint"))
+        self.idle_visuals.setText(self._("idle_visuals"))
+        self.idle_visuals.setToolTip(self._("idle_hint"))
+        self.sorting_type.blockSignals(True)
+        self.sorting_type.setItemText(0, self._("sort_title"))
+        self.sorting_type.setItemText(1, self._("sort_date"))
+        self.sorting_type.blockSignals(False)
+        for btn, key in [
+            (self.gear, "settings_tab"),
+            (self.back, "local_library_tab"),
+            (self.btn_scan, "scan_local_wallpapers_button"),
+            (self.btn_select_folder, "select_folder_button"),
+            (self.btn_reverse_sorted, "reverse_order"),
+        ]:
+            btn.setToolTip(self._(key))
+            btn.setAccessibleName(self._(key))
 
         for widget, key in self.translatable_labels:
             widget.setText(self._(key))
@@ -564,30 +508,45 @@ class WallpaperApp(QMainWindow):
         self.combo_lang.clear()
         for code, name in self.i18n.available_languages.items():
             self.combo_lang.addItem(name, code)
-        self.combo_lang.setCurrentText(self.i18n.available_languages.get(self.i18n.current_code, "English"))
+        self.combo_lang.setCurrentText(
+            self.i18n.available_languages.get(self.i18n.current_code, "English")
+        )
         self.combo_lang.blockSignals(False)
         self.btn_set.setText(self._("set_wallpaper_button"))
         self.btn_set_library.setText(self._("set_wallpaper_button"))
+        if hasattr(self, "tray_menu"):
+            show, quit_action = self.tray_menu.actions()
+            show.setText(self._("show_window_tray_menu"))
+            quit_action.setText(self._("exit_tray_menu"))
         self.btn_stop.setText(self._("stop_button"))
         self.btn_show_log.setText(self._("show_log_button"))
-        self.btn_scan.setText(self._("scan_local_wallpapers_button"))
-        self.btn_select_folder.setText(self._("select_folder_button"))
         self.chk_silent.setText(self._("silent_checkbox"))
         self.chk_no_automute.setText(self._("no_automute_checkbox"))
         self.chk_no_proc.setText(self._("no_audio_processing_checkbox"))
         self.chk_mouse.setText(self._("disable_mouse_checkbox"))
         self.chk_parallax.setText(self._("disable_parallax_checkbox"))
         self.chk_fs_pause.setText(self._("no_fullscreen_pause_checkbox"))
-        self.chk_windowed_mode.setText(self._("windowed_mode_checkbox"))
-        self.lbl_kwin_hint.setText(self._("kwin_hint"))
+        if self.chk_windowed_mode is not None:
+            self.chk_windowed_mode.setText(self._("windowed_mode_checkbox"))
+            self.lbl_kwin_hint.setText(self._("kwin_hint"))
         self.btn_load_props.setText(self._("load_properties_button"))
+        for check in (
+            self.chk_silent,
+            self.chk_no_automute,
+            self.chk_no_proc,
+            self.chk_mouse,
+            self.chk_parallax,
+            self.chk_fs_pause,
+        ):
+            check.setToolTip(check.text())
+            check.setText(check.text().split(" (--")[0])
         self.btn_apply_prop.setText(self._("apply_property_button"))
         self.properties_combo.setItemText(0, self._("properties_select_placeholder"))
         self.properties_value.setPlaceholderText(self._("property_value_placeholder"))
         self.search_input.setPlaceholderText(self._("search_placeholder"))
 
-    def switch_page(self, row):
-        self.stack.setCurrentIndex(row)
+        self.value_labels()
+        self.update_player()
 
     def change_lang(self, text):
         code = self.combo_lang.currentData()
@@ -596,35 +555,62 @@ class WallpaperApp(QMainWindow):
             self.config["current_language"] = code
             self.save_config()
 
+    def submit(self, name, func, callback, *args):
+        thread = QThread(self)
+        worker = Worker(func, *args)
+        self.jobs[name] = (thread, worker)
+        worker.moveToThread(thread)
+        thread.started.connect(worker.run)
+        worker.finished.connect(callback)
+        worker.finished.connect(thread.quit)
+        worker.finished.connect(worker.deleteLater)
+        thread.finished.connect(self.job_done)
+        thread.finished.connect(thread.deleteLater)
+        thread.start()
+
+    def job_done(self):
+        name = next(
+            key for key, (thread, _) in self.jobs.items() if thread is self.sender()
+        )
+        del self.jobs[name]
+        if self.quitting:
+            if not self.jobs:
+                QApplication.quit()
+            return
+        if name == "scan":
+            self.btn_scan.setEnabled(True)
+            self.btn_select_folder.setEnabled(True)
+            if self.rescan:
+                self.rescan = False
+                self.start_scan()
+        else:
+            self.btn_load_props.setEnabled(
+                self.backend(self.wp_id_input.text().strip()) != "legacy"
+            )
+            self.btn_apply_prop.setEnabled(self.btn_load_props.isEnabled())
+
     def start_scan(self):
+        if self.quitting:
+            return
+        if "scan" in self.jobs:
+            self.rescan = True
+            return
         self.status_bar.showMessage(self._("status_searching_local"))
         self.btn_scan.setEnabled(False)
-        self.search_input.clear()
-        self.thread = QThread()
-        self.worker = Worker(self.scan_logic)
-        self.worker.moveToThread(self.thread)
-        self.thread.started.connect(self.worker.run)
-        self.worker.finished.connect(self.scan_finished)
-        self.worker.finished.connect(self.thread.quit)
-        self.worker.finished.connect(self.worker.deleteLater)
-        self.thread.finished.connect(self.thread.deleteLater)
-        self.thread.start()
+        self.btn_select_folder.setEnabled(False)
+        self.submit("scan", self.scan_logic, self.scan_finished)
 
     def manual_scan(self):
-        directory = QFileDialog.getExistingDirectory(self, self._("select_folder_button"))
+        if "scan" in self.jobs:
+            return
+        directory = QFileDialog.getExistingDirectory(
+            self, self._("select_folder_button")
+        )
         if directory:
-            self.status_bar.showMessage(self._("status_searching_local"))
-            self.btn_scan.setEnabled(False)
-            self.search_input.clear()
-            self.thread = QThread()
-            self.worker = Worker(self.scan_logic, manual_dir=directory)
-            self.worker.moveToThread(self.thread)
-            self.thread.started.connect(self.worker.run)
-            self.worker.finished.connect(self.scan_finished)
-            self.worker.finished.connect(self.thread.quit)
-            self.worker.finished.connect(self.worker.deleteLater)
-            self.thread.finished.connect(self.thread.deleteLater)
-            self.thread.start()
+            self.manual_dirs.add(directory)
+            self.config["library_dirs"] = sorted(self.manual_dirs)
+            self.save_config()
+            self.start_scan()
 
     def get_steam_workshop_dirs(self):
         workshop_dirs = set()
@@ -640,30 +626,36 @@ class WallpaperApp(QMainWindow):
         lib_configs = [
             os.path.expanduser("~/.local/share/Steam/steamapps/libraryfolders.vdf"),
             os.path.expanduser("~/.steam/steam/steamapps/libraryfolders.vdf"),
-            os.path.expanduser("~/.var/app/com.valvesoftware.Steam/.local/share/Steam/steamapps/libraryfolders.vdf")
+            os.path.expanduser(
+                "~/.var/app/com.valvesoftware.Steam/.local/share/Steam/steamapps/libraryfolders.vdf"
+            ),
         ]
 
         for cfg in lib_configs:
             if os.path.isfile(cfg):
                 try:
-                    with open(cfg, 'r', encoding='utf-8') as f:
+                    with open(cfg, "r", encoding="utf-8") as f:
                         content = f.read()
                         # Simple regex to find paths in VDF
                         paths = re.findall(r'"path"\s+"([^"]+)"', content)
                         for p in paths:
                             if os.path.isdir(p):
                                 base_paths.append(p)
-                except: pass
+                except:
+                    pass
 
         # Deduplicate
         base_paths = list(set(base_paths))
 
         # Add Snap paths
-        base_paths.extend(glob.glob(os.path.expanduser("~/snap/steam/*/.local/share/Steam")))
+        base_paths.extend(
+            glob.glob(os.path.expanduser("~/snap/steam/*/.local/share/Steam"))
+        )
         base_paths.extend(glob.glob(os.path.expanduser("~/snap/steam/*/.steam/steam")))
 
         for base in base_paths:
-            if not os.path.exists(base): continue
+            if not os.path.exists(base):
+                continue
 
             # Standard workshop path for Wallpaper Engine (ID: 431960)
             p_workshop = os.path.join(base, "steamapps/workshop/content/431960")
@@ -671,7 +663,9 @@ class WallpaperApp(QMainWindow):
                 workshop_dirs.add(p_workshop)
 
             # Default assets
-            p_presets = os.path.join(base, "steamapps/common/wallpaper_engine/assets/presets")
+            p_presets = os.path.join(
+                base, "steamapps/common/wallpaper_engine/assets/presets"
+            )
             if os.path.isdir(p_presets):
                 workshop_dirs.add(p_presets)
 
@@ -680,8 +674,18 @@ class WallpaperApp(QMainWindow):
             try:
                 # Limit search to home directory to avoid scanning whole system
                 search_roots = [os.path.expanduser("~")]
-                cmd = ["find"] + search_roots + ["-maxdepth", "6", "-type", "d", "-name", "431960"]
-                result = subprocess.run(cmd, capture_output=True, text=True, stderr=subprocess.DEVNULL)
+                cmd = (
+                    ["find"]
+                    + search_roots
+                    + ["-maxdepth", "6", "-type", "d", "-name", "431960"]
+                )
+                result = subprocess.run(
+                    cmd,
+                    stdout=subprocess.PIPE,
+                    text=True,
+                    stderr=subprocess.DEVNULL,
+                    timeout=12,
+                )
                 if result.returncode == 0:
                     for line in result.stdout.splitlines():
                         if os.path.isdir(line):
@@ -689,180 +693,146 @@ class WallpaperApp(QMainWindow):
             except Exception as e:
                 logging.error(f"Deep scan error: {e}")
 
+        from compat import PROJECTS
+
+        for folder in (PROJECTS / "myprojects", PROJECTS / "defaultprojects"):
+            if folder.is_dir():
+                workshop_dirs.add(str(folder))
         return workshop_dirs
 
     def scan_logic(self, manual_dir=None):
         workshop_dirs = self.get_steam_workshop_dirs()
+        workshop_dirs.update(getattr(self, "manual_dirs", ()))
         is_append = manual_dir is not None
         if manual_dir:
             workshop_dirs.add(manual_dir)
 
         wallpapers = []
         seen = set()
-
-        for w_dir in workshop_dirs:
+        for root in sorted(workshop_dirs):
             try:
-                proj_self = os.path.join(w_dir, "project.json")
-                if os.path.isfile(proj_self):
-                    try:
-                        with open(proj_self, 'r', encoding='utf-8') as f:
-                            data = json.load(f)
-                            item_id = os.path.basename(w_dir)
-                            wallpapers.append({
-                                "title": data.get("title", "Untitled"),
-                                "id": item_id,
-                                "path": w_dir,
-                                "preview": data.get("preview")
-                            })
-                            seen.add(item_id)
-                    except: pass
-                for item_id in os.listdir(w_dir):
-                    if item_id in seen: continue
-                    path = os.path.join(w_dir, item_id)
-                    proj = os.path.join(path, "project.json")
-                    if os.path.isfile(proj):
-                        try:
-                            with open(proj, 'r', encoding='utf-8') as f:
-                                data = json.load(f)
-                                wallpapers.append({
-                                    "title": data.get("title", "Untitled"),
-                                    "id": item_id,
-                                    "path": path,
-                                    "preview": data.get("preview")
-                                })
-                                seen.add(item_id)
-                        except: pass
-            except: pass
-
+                candidates = [Path(root), *Path(root).iterdir()]
+            except OSError:
+                continue
+            for path in candidates:
+                try:
+                    if not (path / "project.json").is_file():
+                        continue
+                    folder = path.resolve()
+                    if folder in seen:
+                        continue
+                    data = json.loads(
+                        (folder / "project.json").read_text(encoding="utf-8-sig")
+                    )
+                    if not isinstance(data, dict):
+                        continue
+                    key = folder.name if resolve(folder.name) == folder else str(folder)
+                    wallpapers.append(
+                        dict(
+                            id=key,
+                            title=str(data.get("title") or folder.name),
+                            preview=data.get("preview"),
+                            path=str(folder),
+                            date=folder.stat().st_ctime,
+                        )
+                    )
+                    seen.add(folder)
+                except (OSError, ValueError, RuntimeError) as exc:
+                    logging.warning("Skipping unavailable wallpaper %s (%s)", path, exc)
         return wallpapers, is_append, list(workshop_dirs)
 
     def scan_finished(self, result):
-        wallpapers, is_append, scanned_dirs = result
-        if hasattr(self, 'watcher'):
-            self.watcher.update_watches(scanned_dirs)
+        if self.quitting:
+            return
+        if isinstance(result, Exception):
+            self.status_bar.showMessage(str(result))
+            return
+        wallpapers, _, dirs = result
+        self.watcher.update_watches(dirs)
+        self.catalog = {w["id"]: w for w in wallpapers}
+        self.covers = {}
+        for key, w in self.catalog.items():
+            folder = Path(w["path"]).resolve()
+            if not isinstance(w.get("preview"), str):
+                continue
+            path = (folder / w["preview"]).resolve()
+            if path.is_relative_to(folder) and path.is_file():
+                pix = QPixmap(str(path))
+                if not pix.isNull():
+                    self.covers[key] = QIcon(
+                        pix.scaled(
+                            400,
+                            300,
+                            Qt.AspectRatioMode.KeepAspectRatio,
+                            Qt.TransformationMode.SmoothTransformation,
+                        )
+                    )
+        self.render_library()
+        self.status_bar.showMessage(
+            self._("double_click") if self.stack.currentIndex() else ""
+        )
 
-        if not is_append:
-            self.list_wallpapers.clear()
-        existing_ids = set()
-        for i in range(self.list_wallpapers.count()):
-            data = self.list_wallpapers.item(i).data(Qt.ItemDataRole.UserRole)
-            if data: existing_ids.add(data["id"])
-        new_count = 0
-        self.sort_wallpapers(wallpapers)
-        for w in wallpapers:
-            if w["id"] in existing_ids: continue
+    def render_library(self):
+        grid = self.list_wallpapers
+        previous = self.wp_id_input.text()
+        grid.blockSignals(True)
+        grid.clear()
+        by_date = self.sorting_type.currentIndex() == 1
+        records = sorted(
+            self.catalog.values(),
+            key=lambda w: w.get("date", 0) if by_date else w["title"].casefold(),
+            reverse=by_date != self.sort_reversed_state,
+        )
+        for w in records:
             item = QListWidgetItem(w["title"])
-            item.setSizeHint(QSize(200, 240))
-            item_font = QFont()
-            item_font.setPointSize(10)
-            item_font.setWeight(700)
-            item.setTextAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignCenter)
-            item.setFont(item_font)
+            item.setSizeHint(grid.gridSize())
+            item.setToolTip(w["title"])
             item.setData(Qt.ItemDataRole.UserRole, w)
+            if w["id"] in self.covers:
+                item.setIcon(self.covers[w["id"]])
+            grid.addItem(item)
+            if w["id"] == previous:
+                grid.setCurrentItem(item)
+        grid.blockSignals(False)
+        self.filter_wallpapers()
+        self.update_player()
 
-            if w.get("preview"):
-                path = os.path.join(w["path"], w["preview"])
-                if os.path.isfile(path):
-                    pixmap = QPixmap(path)
+    def on_wallpaper_selected(self, item, *args):
+        if item:
+            self.wp_id_input.setText(item.data(Qt.ItemDataRole.UserRole)["id"])
 
-                    icon_pixmap = pixmap.scaled(200, 200, Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation)
-
-
-                    rect = QRect(0, 0, 200, 200)
-                    rect.moveCenter(icon_pixmap.rect().center())
-                    icon_pixmap = icon_pixmap.copy(rect)
-
-                    item.setIcon(QIcon(icon_pixmap))
-
-            self.list_wallpapers.addItem(item)
-            existing_ids.add(w["id"])
-            new_count += 1
-        self.btn_scan.setEnabled(True)
-        if is_append:
-            self.status_bar.showMessage(f"Added {new_count} new wallpapers.")
-        else:
-            self.status_bar.showMessage(self._("status_local_wallpapers_found").format(count=self.list_wallpapers.count()))
-
-    def on_wallpaper_selected(self, item):
-        data = item.data(Qt.ItemDataRole.UserRole)
-        self.wp_id_input.setText(data["id"])
-
-    def filter_wallpapers(self, text):
-        query = text.lower()
-
-        if query:
-            self.watcher.timer.stop()
-
-        else:
-            self.watcher.timer.start()
-
+    def filter_wallpapers(self, *args):
+        query = self.search_input.text().strip().casefold()
+        self.visible_keys.clear()
         for i in range(self.list_wallpapers.count()):
             item = self.list_wallpapers.item(i)
-            data = item.data(Qt.ItemDataRole.UserRole)
-            title = item.text().lower()
-            wp_id = str(data.get("id", "")).lower()
-            item.setHidden(query not in title and query not in wp_id)
-    
+            key = item.data(Qt.ItemDataRole.UserRole)["id"]
+            visible = (query in item.text().casefold() or query in key.casefold()) and (
+                not self.only_favorites.isChecked() or key in self.favorites
+            )
+            item.setHidden(not visible)
+            if visible:
+                self.visible_keys.add(key)
+        count = len(self.visible_keys)
+        self.sync_library_actions()
+        self.count_label.setText(
+            str(count)
+            if count == len(self.catalog)
+            else f"{count} / {len(self.catalog)}"
+        )
+
     def on_sort_change(self):
-        try:
-            # Save sorting type to config
-            self.config["sorting_type"] = self.sorting_type.currentText()
-            self.save_config()
-
-            if self.list_wallpapers:
-                wallpapers = self.list_wallpapers
-
-            if wallpapers:
-                self.thread = QThread()
-                self.worker = Worker(self.sort_wallpapers, wallpapers)
-                self.worker.moveToThread(self.thread)
-                self.thread.started.connect(self.worker.run)
-                self.worker.finished.connect(self.thread.quit)
-                self.thread.finished.connect(self.worker.deleteLater)
-                self.watcher.library_changed.emit()
-                self.thread.start()
-
-        except FileNotFoundError:
-            return 0
-
-        except Exception as e:
-            print(f"Error of type {e}")
-            return 0
-
-
-    def sort_wallpapers(self, wallpapers):
-        try:
-
-            if self.sorting_type.currentText() == "Name":
-                if not self.sort_reversed_state:
-                    wallpapers.sort(key=lambda x: x["title"].lower())
-                else:
-                    wallpapers.sort(key=lambda x: x["title"].lower(), reverse=True)
-
-            elif self.sorting_type.currentText() == "Subscription Date":
-                if not self.sort_reversed_state:
-                    # By default needs to be reversed to get the latest subscriptions
-                    wallpapers.sort(key=lambda x: pathlib.Path(x["path"]).stat().st_ctime, reverse=True)
-                else:
-                    wallpapers.sort(key=lambda x: pathlib.Path(x["path"]).stat().st_ctime, reverse=False)
-        except FileNotFoundError:
-            return 0
-
-        except Exception as e:
-            print(f"Error of type {e}")
-            return 0
+        self.config["sorting_type"] = ("Name", "Subscription Date")[self.sorting_type.currentIndex()]
+        self.save_config()
+        self.render_library()
 
     def reverse_sorted(self):
-        if not self.sort_reversed_state:
-            self.sort_reversed_state = True
-            self.btn_reverse_sorted.setText("↓")
-        else:
-            self.btn_reverse_sorted.setText("↑")
-            self.sort_reversed_state = False
-
+        self.sort_reversed_state = not self.sort_reversed_state
+        self.btn_reverse_sorted.setIcon(
+            icon("reverse" if self.sort_reversed_state else "sort")
+        )
         self.config["reversed"] = self.sort_reversed_state
-        self.save_config()
-        self.watcher.library_changed.emit()
+        self.on_sort_change()
 
     def on_property_selected(self):
         data = self.properties_combo.currentData()
@@ -884,6 +854,8 @@ class WallpaperApp(QMainWindow):
         if not isinstance(data, dict):
             return
         value = self.properties_value.text().strip()
+        if str(data.get("value", "")) == value:
+            return
         data["value"] = value
         name = data.get("name", "")
         if name:
@@ -893,6 +865,7 @@ class WallpaperApp(QMainWindow):
         self.run_wallpaper()
 
     def populate_properties_combo(self, props_dict):
+        self.property_defaults = {}
         self.properties_combo.blockSignals(True)
         self.properties_combo.clear()
         self.properties_combo.addItem(self._("properties_select_placeholder"), None)
@@ -930,7 +903,7 @@ class WallpaperApp(QMainWindow):
                 end = text.rfind("}")
                 if start != -1 and end != -1 and end > start:
                     try:
-                        parsed = json.loads(text[start:end + 1])
+                        parsed = json.loads(text[start : end + 1])
                     except Exception:
                         parsed = None
 
@@ -941,7 +914,9 @@ class WallpaperApp(QMainWindow):
             if isinstance(parsed, list):
                 for item in parsed:
                     if isinstance(item, dict):
-                        name = item.get("name") or item.get("property") or item.get("key")
+                        name = (
+                            item.get("name") or item.get("property") or item.get("key")
+                        )
                         if name is None:
                             continue
                         value = item.get("value", "")
@@ -1005,46 +980,96 @@ class WallpaperApp(QMainWindow):
 
     def list_properties_logic(self, wallpaper_id):
         cmd = ["linux-wallpaperengine", "-l", wallpaper_id]
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        proc = subprocess.Popen(
+            cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+        )
         timed_out = False
         try:
             stdout, stderr = proc.communicate(timeout=5)
         except subprocess.TimeoutExpired:
             timed_out = True
             proc.terminate()
-            stdout, stderr = proc.communicate(timeout=2)
+            try:
+                stdout, stderr = proc.communicate(timeout=2)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                stdout, stderr = proc.communicate()
         returncode = proc.returncode if proc.returncode is not None else 0
-        combined = (stdout or "")
+        combined = stdout or ""
         if stderr:
             combined = (combined + "\n" + stderr).strip()
         return returncode, combined, stderr or "", timed_out, wallpaper_id
 
     def load_properties(self):
+        if "props" in self.jobs or self.quitting:
+            return
         wallpaper_id = self.wp_id_input.text().strip()
         if not wallpaper_id:
             self.status_bar.showMessage(self._("status_error_empty_id"))
+            return
+        # Web properties, including preset overrides, come from the same
+        # local metadata as playback. Do not launch the native property reader.
+        try:
+            source = resolve(wallpaper_id)
+            if source:
+                player = desktop_player(
+                    ["linux-wallpaperengine", "--screen-root", "metadata", "--bg", wallpaper_id],
+                    idle_visuals=self.idle_visuals.isChecked())
+                if str(player[0]).endswith("/web-player"):
+                    project = read(source)
+                    if "dependency" in project and "preset" in project:
+                        project = read(resolve(str(project["dependency"])))
+                    definitions = project.get("general", {}).get("properties", {})
+                    effective = json.loads(player[3])
+                    items = {}
+                    defaults = {}
+                    overrides = self.explicit_properties()
+                    for key, meta in definitions.items():
+                        if not isinstance(meta, dict) or "value" not in meta or meta.get("type") == "text":
+                            continue
+                        fallback = str(effective.get(key, {}).get("value", meta["value"]))
+                        entry = overrides.get(key)
+                        defaults[key] = fallback
+                        value = entry.get("value", fallback) if entry else fallback
+                        items[key] = dict(value=str(value), type=meta.get("type", ""))
+                    self.populate_properties_combo(items)
+                    self.property_defaults = defaults
+                    self.status_bar.showMessage(self._("status_properties_loaded").format(count=len(items)))
+                    return
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            self.status_bar.showMessage(str(exc))
             return
         if not shutil.which("linux-wallpaperengine"):
             self.status_bar.showMessage("Error: linux-wallpaperengine not found")
             return
         self.status_bar.showMessage(self._("status_loading_properties"))
         self.btn_load_props.setEnabled(False)
-        self.props_thread = QThread()
-        self.props_worker = Worker(self.list_properties_logic, wallpaper_id)
-        self.props_worker.moveToThread(self.props_thread)
-        self.props_thread.started.connect(self.props_worker.run)
-        self.props_worker.finished.connect(self.load_properties_finished)
-        self.props_worker.finished.connect(self.props_thread.quit)
-        self.props_worker.finished.connect(self.props_worker.deleteLater)
-        self.props_thread.finished.connect(self.props_thread.deleteLater)
-        self.props_thread.start()
+        self.btn_apply_prop.setEnabled(False)
+        self.request_generation = self.prop_generation
+        self.submit(
+            "props",
+            self.list_properties_logic,
+            self.load_properties_finished,
+            wallpaper_id,
+        )
 
     def load_properties_finished(self, result):
+        if self.quitting or self.request_generation != self.prop_generation:
+            return
+        if isinstance(result, Exception):
+            self.status_bar.showMessage(str(result))
+            return
         returncode, stdout, stderr, timed_out, wallpaper_id = result
-        self.btn_load_props.setEnabled(True)
+        if wallpaper_id != self.wp_id_input.text().strip():
+            return
+        if timed_out:
+            self.status_bar.showMessage(self._("status_properties_none_timeout"))
+            return
         if returncode != 0 and not timed_out:
             msg = stderr.strip() or "Unknown error"
-            self.status_bar.showMessage(self._("status_properties_load_failed").format(error=msg))
+            self.status_bar.showMessage(
+                self._("status_properties_load_failed").format(error=msg)
+            )
             return
         props = self.parse_properties_output(stdout)
         stored = self.config.get("properties_by_wallpaper", {}).get(wallpaper_id, {})
@@ -1054,73 +1079,188 @@ class WallpaperApp(QMainWindow):
             if name in stored:
                 data["value"] = stored[name].get("value", value)
             merged[name] = data
-        self.populate_properties_combo(merged)
+        if props:
+            self.populate_properties_combo(merged)
         if props:
             if timed_out:
-                self.status_bar.showMessage(self._("status_properties_loaded_timeout").format(count=len(props)))
+                self.status_bar.showMessage(
+                    self._("status_properties_loaded_timeout").format(count=len(props))
+                )
             else:
-                self.status_bar.showMessage(self._("status_properties_loaded").format(count=len(props)))
+                self.status_bar.showMessage(
+                    self._("status_properties_loaded").format(count=len(props))
+                )
         else:
             if timed_out:
                 self.status_bar.showMessage(self._("status_properties_none_timeout"))
             else:
                 self.status_bar.showMessage(self._("status_properties_none"))
 
-    def kill_external_wallpapers(self):
-        self.wallpaper_proc_manager.kill_external("linux-wallpaperengine")
+    def explicit_properties(self):
+        defaults = getattr(self, "property_defaults", {})
+        return {k: data for k, data in self.properties_data.items()
+                if k not in defaults or defaults[k] != str(data.get("value", ""))}
 
     def run_wallpaper(self):
+        if self.quitting:
+            return
         if not shutil.which("linux-wallpaperengine"):
             from PyQt6.QtWidgets import QMessageBox
-            QMessageBox.critical(self, "Error",
+
+            QMessageBox.critical(
+                self,
+                "Error",
                 "The backend 'linux-wallpaperengine' was not found in your PATH.\n\n"
-                "Please install it first. See README.md for instructions.")
+                "Please install it first. See README.md for instructions.",
+            )
             self.status_bar.showMessage("Error: linux-wallpaperengine not found")
             return
 
-        cmd = ['linux-wallpaperengine']
+        cmd = ["linux-wallpaperengine"]
         screen_name = self.screen_combo.currentText()
 
-        if self.chk_windowed_mode.isChecked():
+        if self.chk_windowed_mode is not None and self.chk_windowed_mode.isChecked():
             geom = "0x0x1920x1080"
             found = next((s for s in self.screens if s["name"] == screen_name), None)
             if found:
                 geom = f"{found['x']}x{found['y']}x{found['w']}x{found['h']}"
-            cmd.extend(['--window', geom])
+            cmd.extend(["--window", geom])
         else:
-            cmd.extend(['--screen-root', screen_name])
+            cmd.extend(["--screen-root", screen_name])
 
-        cmd.extend(['--bg', self.wp_id_input.text()])
-        if self.chk_silent.isChecked(): cmd.append('--silent')
-        elif self.slider_volume.value() != 15: cmd.extend(['--volume', str(self.slider_volume.value())])
-        if self.chk_no_automute.isChecked(): cmd.append('--noautomute')
-        if self.chk_no_proc.isChecked(): cmd.append('--no-audio-processing')
-        if self.slider_fps.value() != 30: cmd.extend(['--fps', str(self.slider_fps.value())])
-        if self.chk_mouse.isChecked(): cmd.append('--disable-mouse')
-        if self.chk_parallax.isChecked(): cmd.append('--disable-parallax')
-        if self.chk_fs_pause.isChecked(): cmd.append('--no-fullscreen-pause')
+        cmd.extend(["--bg", self.wp_id_input.text().strip()])
+        if self.chk_silent.isChecked():
+            cmd.append("--silent")
+        elif (
+            self.slider_volume.value() != 15
+            or self.backend(self.wp_id_input.text().strip()) == "web"
+        ):
+            cmd.extend(["--volume", str(self.slider_volume.value())])
+        if self.chk_no_automute.isChecked():
+            cmd.append("--noautomute")
+        if self.chk_no_proc.isChecked():
+            cmd.append("--no-audio-processing")
+        if self.slider_fps.value() != 30:
+            cmd.extend(["--fps", str(self.slider_fps.value())])
+        if self.chk_mouse.isChecked():
+            cmd.append("--disable-mouse")
+        if self.chk_parallax.isChecked():
+            cmd.append("--disable-parallax")
+        if self.chk_fs_pause.isChecked():
+            cmd.append("--no-fullscreen-pause")
         scale = self.combo_scaling.currentText()
-        self.config["scale"] = scale
-        if scale != 'default': cmd.extend(['--scaling', scale])
+
+        if scale != "default":
+            cmd.extend(["--scaling", scale])
         clamp = self.combo_clamp.currentText()
-        self.config["clamp"] = clamp
-        if clamp != 'clamp': cmd.extend(['--clamp', clamp])
+
+        if clamp != "clamp":
+            cmd.extend(["--clamp", clamp])
         if hasattr(self, "properties_data"):
-            for name, data in self.properties_data.items():
+            for name, data in self.explicit_properties().items():
                 value = self.normalize_property_value(str(data.get("value", "")))
                 sep = data.get("sep", "=")
-                cmd.extend(['--set-property', f"{name}{sep}{value}"])
-        custom_args = self.input_custom_args.text()
-        if custom_args:
-             for arg in custom_args.split(): cmd.append(arg)
-        self.stop_wallpapers()
+                cmd.extend(["--set-property", f"{name}{sep}{value}"])
         try:
-            self.wallpaper_proc_manager.start(cmd)
-            self.status_bar.showMessage(self._("status_command_launched"))
-            self.save_config()
+            cmd.extend(shlex.split(self.input_custom_args.text()))
+            self.launch(cmd, self.playback_settings())
+        except (ValueError, OSError) as e:
+            self.status_bar.showMessage(str(e))
+
+    def backend(self, key):
+        try:
+            cmd = desktop_player(
+                ["linux-wallpaperengine", "--screen-root", "display", "--bg", key]
+            )
+            if str(cmd[0]).endswith("/web-player"):
+                return "web"
+            if str(cmd[1]).endswith("/legacy.py"):
+                return "legacy"
+        except (ValueError, KeyError, TypeError, OSError, AttributeError, IndexError):
+            pass
+        return "native"
+
+    def quick_mute(self):
+        if not self.active_id or self.pending_playback:
+            return
+        cmd = list(self.active_cmd)
+        c = dict(self.config["last_wallpaper"])
+        c["silent"] = not c["silent"]
+        if "--silent" in cmd:
+            cmd.remove("--silent")
+        if "--volume" in cmd:
+            i = cmd.index("--volume")
+            del cmd[i : i + 2]
+        cmd.extend(["--silent"] if c["silent"] else ["--volume", str(c["volume"])])
+        self.chk_silent.setChecked(c["silent"])
+        self.launch(cmd, c)
+
+    def launch(self, cmd, settings):
+        key = settings["background_id"]
+        if not key or (not resolve(key) and not Path(key).is_file()):
+            self.status_bar.showMessage(self._("project_json_not_found"))
+            return
+        if settings["screen"] not in {screen["name"] for screen in self.screens}:
+            self.status_bar.showMessage(self._("status_error_screen_not_selected"))
+            return
+        try:
+            player = desktop_player(cmd, settings.get("web_audio", False), settings.get("idle_visuals", False))
+            local = resolve(key)
+            if (local and model_only_project(local) and not str(player[1]).endswith("/legacy.py")):
+                raise ValueError(MODEL_NOTICE)
+            if not shutil.which(str(player[0])):
+                raise ValueError("Player unavailable")
+        except (
+            ValueError,
+            TypeError,
+            KeyError,
+            OSError,
+            IndexError,
+            AttributeError,
+        ) as e:
+            self.status_bar.showMessage(str(e))
+            return
+        if self.pending_playback and cmd == self.pending_playback[0]:
+            return
+        clean = self.stop_wallpapers()
+        try:
+            self.wallpaper_proc_manager.web_audio = settings.get("web_audio", False)
+            self.wallpaper_proc_manager.idle_visuals = settings.get("idle_visuals", False)
+            proc = self.wallpaper_proc_manager.start(cmd)
         except Exception as e:
-            logging.error("Couldn't run with error %s", e)
-            self.status_bar.showMessage(f"Error: {e}")
+            self.status_bar.showMessage(str(e))
+            return
+        self.pending_playback = (cmd, settings, proc)
+        self.status_bar.showMessage(self._("starting" if clean else "stop_error"))
+        wait = 4000 if str(player[1]).endswith("/legacy.py") else 850
+        QTimer.singleShot(wait, lambda: self.commit_playback(proc))
+
+    def commit_playback(self, proc):
+        if (
+            not self.pending_playback
+            or self.pending_playback[2] is not proc
+            or proc.poll() is not None
+        ):
+            return
+        cmd, c, _ = self.pending_playback
+        self.pending_playback = None
+        self.active_cmd = cmd
+        self.active_id = c["background_id"]
+        self.config["scale"] = c.pop("scale", self.config.get("scale", "fill"))
+        self.config["renderer_default"] = self.config["scale"] == "default"
+        self.config["clamp"] = c.pop("clamp", self.config.get("clamp", "clamp"))
+        props = c.pop("properties", None)
+        if props is not None:
+            self.config.setdefault("properties_by_wallpaper", {})[self.active_id] = (
+                props
+            )
+        self.config["last_wallpaper"] = c
+        self.update_player()
+        if self.status_bar.currentMessage() != self._("stop_error"):
+            self.status_bar.showMessage(
+                self._("double_click") if self.stack.currentIndex() else ""
+            )
+        self.save_config()
 
     def show_log_file(self):
         log_path = self.wallpaper_proc_manager.log_path()
@@ -1130,26 +1270,23 @@ class WallpaperApp(QMainWindow):
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(log_path)))
 
     def stop_wallpapers(self):
-        stopped_internal = False
+        self.pending_playback = None
+        self.active_id = ""
+        self.update_player()
         if self.wallpaper_proc_manager.is_running():
-            try:
-                stopped_internal = self.wallpaper_proc_manager.stop(timeout=1)
-            except Exception as e:
-                logging.error("Couldn't stop internal wallpaper process: %s", e)
-
-        # Fallback: If we didn't stop a child process (e.g. GUI restarted),
-        # ensure we clean up any orphaned linux-wallpaperengine processes.
-        # This restores the "force stop" capability users expect.
-        if not stopped_internal:
-            self.kill_external_wallpapers()
-            self.status_bar.showMessage(self._("status_all_stopped"))
-        else:
-            self.status_bar.showMessage(self._("status_all_stopped"))
+            if not self.wallpaper_proc_manager.stop(timeout=2):
+                self.status_bar.showMessage(self._("stop_error"))
+                return False
+        self.status_bar.showMessage(self._("status_all_stopped"))
+        return True
 
     def check_wallpaper_process(self):
         result = self.wallpaper_proc_manager.check()
         if result is None:
             return
+        self.active_id = ""
+        self.pending_playback = None
+        self.update_player()
         if result["expected"]:
             return
         returncode = result["returncode"]
@@ -1165,9 +1302,12 @@ class WallpaperApp(QMainWindow):
 
     def restore_last_wallpaper(self):
         c = self.config.get("last_wallpaper", {})
-        if not c: return
-        self.wp_id_input.setText(c.get("background_id", ""))
+        if not c:
+            return
+        self.wp_id_input.setText(str(c.get("background_id", "")))
         self.screen_combo.setCurrentText(c.get("screen", ""))
+        self.web_audio.setChecked(c.get("web_audio", False))
+        self.idle_visuals.setChecked(c.get("idle_visuals", False))
         self.chk_silent.setChecked(c.get("silent", False))
         self.slider_volume.setValue(c.get("volume", 15))
         self.chk_no_automute.setChecked(c.get("noautomute", False))
@@ -1177,30 +1317,24 @@ class WallpaperApp(QMainWindow):
         self.chk_parallax.setChecked(c.get("disable-parallax", False))
         self.chk_fs_pause.setChecked(c.get("no-fullscreen-pause", False))
         self.input_custom_args.setText(c.get("custom_args", ""))
-        self.chk_windowed_mode.setChecked(c.get("windowed_mode", False))
+        if self.chk_windowed_mode is not None:
+            self.chk_windowed_mode.setChecked(c.get("windowed_mode", False))
         self.run_wallpaper()
-        # Library Settings
-        self.sorting_type.setCurrentText(self.config.get("sorting_type", "name"))
-        self.sort_reversed_state = self.config.get("reversed", False)
-        self.btn_reverse_sorted.setText("↑") if self.sort_reversed_state == False else self.btn_reverse_sorted.setText("↓")
-        self.watcher.library_changed.emit()
 
     def detect_screens(self):
         screens = []
         try:
-            res = subprocess.run(['xrandr', '--query'], capture_output=True, text=True)
+            res = subprocess.run(["xrandr", "--query"], capture_output=True, text=True)
 
-
-            pattern = re.compile(r'^(\S+)\s+connected\s+(?:primary\s+)?(\d+)x(\d+)\+(\d+)\+(\d+)')
+            pattern = re.compile(
+                r"^(\S+)\s+connected\s+(?:primary\s+)?(\d+)x(\d+)\+(\d+)\+(\d+)"
+            )
 
             for line in res.stdout.splitlines():
                 match = pattern.match(line)
                 if match:
                     name, w, h, x, y = match.groups()
-                    screens.append({
-                        "name": name,
-                        "w": w, "h": h, "x": x, "y": y
-                    })
+                    screens.append({"name": name, "w": w, "h": h, "x": x, "y": y})
         except Exception as e:
             logging.error(f"Screen detection error: {e}")
 
@@ -1230,26 +1364,105 @@ class WallpaperApp(QMainWindow):
         if os.path.exists(CONFIG_FILE):
             logging.info("Attempting to read config from: %s", CONFIG_FILE)
             try:
-                with open(CONFIG_FILE, 'r') as f: self.config = json.load(f)
+                with open(CONFIG_FILE, "r") as f:
+                    self.config = json.load(f)
             except Exception as e:
                 logging.info("Failed to open config with error %s", e)
-        if "properties_by_wallpaper" not in self.config:
-            self.config["properties_by_wallpaper"] = {}
+        if not isinstance(self.config, dict):
+            self.config = {}
+        # Older or interrupted profiles may have valid JSON with invalid fields.
+        # Keep independent settings and avoid passing invalid types to Qt.
+        c = self.config
+        for key in ("favorites", "library_dirs"):
+            items = c.get(key)
+            if key in c:
+                c[key] = [v for v in items if isinstance(v, str) and v] if isinstance(items, list) else []
+        for key in ("scale", "clamp", "sorting_type"):
+            if not isinstance(c.get(key), str):
+                c.pop(key, None)
+        if c.get("current_language") not in tuple(self.i18n.available_languages):
+            c.pop("current_language", None)
+        if not isinstance(c.get("reversed"), bool):
+            c.pop("reversed", None)
+        props = c.get("properties_by_wallpaper")
+        clean = {}
+        if isinstance(props, dict):
+            for project, entries in props.items():
+                if not isinstance(entries, dict):
+                    continue
+                clean[project] = {
+                    key: dict(entry, value=str(entry["value"]))
+                    for key, entry in entries.items()
+                    if isinstance(entry, dict) and isinstance(entry.get("value"), (str, bool, float, int))
+                    and isinstance(entry.get("type", ""), str)
+                    and isinstance(entry.get("sep", "="), str)
+                }
+        c["properties_by_wallpaper"] = clean
+        saved = c.get("last_wallpaper")
+        if not isinstance(saved, dict) or not isinstance(saved.get("background_id"), (str, int)):
+            c.pop("last_wallpaper", None)
+        else:
+            saved["background_id"] = str(saved["background_id"])
+            for key in ("screen", "custom_args"):
+                if not isinstance(saved.get(key), str):
+                    saved.pop(key, None)
+            for key, low, high in (("fps", 10, 144), ("volume", 0, 100)):
+                if type(saved.get(key)) is not int or not low <= saved[key] <= high:
+                    saved.pop(key, None)
+            for key in ("silent", "noautomute", "web_audio", "idle_visuals", "disable-mouse",
+                        "disable-parallax", "no-fullscreen-pause", "no-audio-processing", "windowed_mode"):
+                if not isinstance(saved.get(key), bool):
+                    saved.pop(key, None)
 
     def apply_config_ui(self):
         pass
 
+    def sync_audio_controls(self, *_):
+        key = self.wp_id_input.text().strip()
+        web = bool(key) and self.backend(key) == "web"
+        self.web_audio.setEnabled(web and not self.chk_no_proc.isChecked())
+        self.idle_visuals.setEnabled(web and key in ("923576681", "1081733658"))
+
     def on_wallpaper_id_changed(self):
+        self.prop_generation += 1
         wallpaper_id = self.wp_id_input.text().strip()
         stored = self.config.get("properties_by_wallpaper", {}).get(wallpaper_id, {})
         self.populate_properties_combo(stored)
+        self.update_player()
+        kind = self.backend(wallpaper_id)
+        self.slider_volume.setEnabled(kind != "legacy")
+        self.chk_silent.setEnabled(kind != "legacy")
+        self.chk_fs_pause.setEnabled(kind == "native")
+        self.chk_no_automute.setEnabled(kind == "native")
+        if kind == "legacy" and self.slider_fps.maximum() > 60:
+            self.nonlegacy_fps = self.slider_fps.value()
+            self.slider_fps.setMaximum(60)
+        elif kind != "legacy" and self.slider_fps.maximum() == 60:
+            self.slider_fps.setMaximum(144)
+            self.slider_fps.setValue(self.nonlegacy_fps)
+        self.chk_no_proc.setEnabled(kind != "legacy")
+        self.sync_audio_controls()
+        self.chk_parallax.setEnabled(kind != "legacy")
+        for control in (
+            self.combo_clamp,
+            self.combo_scaling,
+            self.btn_load_props,
+            self.btn_apply_prop,
+        ):
+            control.setEnabled(
+                kind == "native"
+                if control in (self.combo_clamp, self.combo_scaling)
+                else kind != "legacy" and "props" not in self.jobs
+            )
 
-    def save_config(self):
-        self.config["last_wallpaper"] = {
-            "background_id": self.wp_id_input.text(),
+    def playback_settings(self):
+        settings = {
+            "background_id": self.wp_id_input.text().strip(),
             "screen": self.screen_combo.currentText(),
             "silent": self.chk_silent.isChecked(),
             "volume": self.slider_volume.value(),
+            "web_audio": self.web_audio.isChecked(),
+            "idle_visuals": self.idle_visuals.isChecked(),
             "noautomute": self.chk_no_automute.isChecked(),
             "no-audio-processing": self.chk_no_proc.isChecked(),
             "fps": self.slider_fps.value(),
@@ -1257,41 +1470,55 @@ class WallpaperApp(QMainWindow):
             "disable-parallax": self.chk_parallax.isChecked(),
             "no-fullscreen-pause": self.chk_fs_pause.isChecked(),
             "custom_args": self.input_custom_args.text(),
-            "windowed_mode": self.chk_windowed_mode.isChecked(),
         }
-        wallpaper_id = self.wp_id_input.text().strip()
-        if wallpaper_id:
-            props_out = {}
-            for name, data in self.properties_data.items():
-                props_out[name] = {
-                    "value": str(data.get("value", "")),
-                    "sep": data.get("sep", "="),
-                    "type": data.get("type", ""),
-                }
-            self.config.setdefault("properties_by_wallpaper", {})[wallpaper_id] = props_out
+        if self.chk_windowed_mode is not None:
+            settings["windowed_mode"] = self.chk_windowed_mode.isChecked()
+        settings["scale"] = self.combo_scaling.currentText()
+        settings["clamp"] = self.combo_clamp.currentText()
+        settings["properties"] = {
+            name: {key: data.get(key, "") for key in ("value", "sep", "type")}
+            for name, data in self.explicit_properties().items()
+        }
+        return settings
+
+    def save_config(self):
+        temp = None
         try:
             CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
-            with open(CONFIG_FILE, 'w') as f: json.dump(self.config, f, indent=4)
-        except Exception as e:
-            logging.error("Couldn't save config with error %s", e)
+            with tempfile.NamedTemporaryFile(
+                "w", dir=CONFIG_FILE.parent, delete=False
+            ) as f:
+                temp = Path(f.name)
+                json.dump(self.config, f, indent=4)
+                f.flush()
+                os.fsync(f.fileno())
+            temp.replace(CONFIG_FILE)
+        except OSError as e:
+            self.status_bar.showMessage(str(e))
+        finally:
+            if temp:
+                temp.unlink(missing_ok=True)
+
+    def show_manager(self):
+        if self.isMinimized():
+            self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMinimized)
+        self.show()
+        self.raise_()
+        self.activateWindow()
+
+    def on_tray_activated(self, reason):
+        activation = QSystemTrayIcon.ActivationReason
+        if reason in (activation.Trigger, activation.DoubleClick):
+            self.show_manager()
 
     def setup_tray(self):
         self.tray = QSystemTrayIcon(QApplication.instance())
-        pixmap = QPixmap(64, 64)
-        pixmap.fill(QColor("#007AFF"))
-        img = QImage(64, 64, QImage.Format.Format_ARGB32)
-        img.fill(Qt.GlobalColor.transparent)
-        from PyQt6.QtGui import QPainter, QBrush
-        painter = QPainter(img)
-        painter.setBrush(QBrush(QColor("#007AFF")))
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.drawEllipse(0, 0, 64, 64)
-        painter.end()
-        self.tray.setIcon(QIcon(QPixmap.fromImage(img)))
-
+        self.tray.setIcon(self.windowIcon())
+        self.tray.setToolTip(self.windowTitle())
         self.tray_menu = QMenu()
         a_show = QAction(self._("show_window_tray_menu"), self)
-        a_show.triggered.connect(self.show)
+        a_show.triggered.connect(self.show_manager)
+        self.tray.activated.connect(self.on_tray_activated)
         a_exit = QAction(self._("exit_tray_menu"), self)
         a_exit.triggered.connect(self.quit_app)
         self.tray_menu.addAction(a_show)
@@ -1308,24 +1535,26 @@ class WallpaperApp(QMainWindow):
             self.quit_app()
 
     def quit_app(self):
-        logging.info("Exiting application...")
+        self.quitting = True
+        self.hide()
+        self.watcher.stop()
         self.stop_wallpapers()
-        if hasattr(self, 'watcher'):
-            self.watcher.stop()
+        if not self.jobs:
+            QApplication.quit()
 
-        # Force kill any remaining backend processes to ensure clean exit
-        self.kill_external_wallpapers()
-
-        QApplication.quit()
 
 if __name__ == "__main__":
-    logging.basicConfig(format='[%(asctime)s] [%(levelname)s]:  %(message)s')
+    logging.basicConfig(format="[%(asctime)s] [%(levelname)s]:  %(message)s")
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
     app.setStyle("Fusion")
     window = WallpaperApp()
-    parser = argparse.ArgumentParser(description="A simple gui for linux-wallpaperengine")
-    parser.add_argument("--background", action="store_true", help="Start the GUI minimized to the tray")
+    parser = argparse.ArgumentParser(
+        description="A simple gui for linux-wallpaperengine"
+    )
+    parser.add_argument(
+        "--background", action="store_true", help="Start the GUI minimized to the tray"
+    )
     args = parser.parse_args()
     if not args.background:
         window.show()

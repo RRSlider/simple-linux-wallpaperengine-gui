@@ -77,5 +77,18 @@
     "properties_filter_placeholder": "Фільтр властивостей...",
     "properties_select_placeholder": "Оберіть властивість...",
     "apply_property_button": "Застосувати",
-    "property_value_placeholder": "Значення"
+    "property_value_placeholder": "Значення",
+    "favorites": "Обране",
+    "reverse_order": "Зворотний порядок",
+    "playing": "Поточні шпалери",
+    "double_click": "Двічі клацніть, щоб застосувати та зберегти",
+    "starting": "Запуск…",
+    "stop_error": "Помилка зупинки. Перевірте журнал.",
+    "unmute": "Увімкнути звук",
+    "react_output": "Реакція вебшпалер на звук системи",
+    "react_hint": "Передає рівні частот стереовиходу без мікрофона.",
+    "idle_visuals": "Анімація в тиші",
+    "idle_hint": "Показує смуги або фонове відео у двох окремих візуалізаторах.",
+    "sort_title": "Назва",
+    "sort_date": "Дата підписки"
 }

@@ -77,5 +77,18 @@
     "properties_filter_placeholder": "Filtrer les propriétés...",
     "properties_select_placeholder": "Choisir une propriété...",
     "apply_property_button": "Appliquer",
-    "property_value_placeholder": "Valeur"
+    "property_value_placeholder": "Valeur",
+    "favorites": "Favoris",
+    "reverse_order": "Inverser le tri",
+    "playing": "En cours",
+    "double_click": "Double-cliquez pour appliquer et enregistrer",
+    "starting": "Démarrage…",
+    "stop_error": "Erreur à la fermeture. Consultez le journal.",
+    "unmute": "Réactiver le son",
+    "react_output": "Réagir au son du système dans les fonds web",
+    "react_hint": "Partage les fréquences de la sortie stéréo sans microphone.",
+    "idle_visuals": "Afficher les animations au repos",
+    "idle_hint": "Affiche des barres ou une vidéo de fond dans les deux visualiseurs autonomes.",
+    "sort_title": "Nom",
+    "sort_date": "Date d’abonnement"
 }

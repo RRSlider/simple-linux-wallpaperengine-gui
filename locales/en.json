@@ -79,5 +79,18 @@
     "properties_filter_placeholder": "Filter properties...",
     "properties_select_placeholder": "Select property...",
     "apply_property_button": "Apply",
-    "property_value_placeholder": "Value"
+    "property_value_placeholder": "Value",
+    "favorites": "Favorites",
+    "reverse_order": "Reverse order",
+    "playing": "Now playing",
+    "double_click": "Double-click a wallpaper to apply and save it",
+    "starting": "Starting wallpaper…",
+    "stop_error": "The previous player did not stop cleanly. Check the log.",
+    "unmute": "Unmute",
+    "react_output": "React to system audio in web wallpapers",
+    "react_hint": "Shares stereo frequency levels from the output monitor. No microphone.",
+    "idle_visuals": "Show idle visuals",
+    "idle_hint": "Show bars or a background video on the two standalone visualizers.",
+    "sort_title": "Name",
+    "sort_date": "Subscription Date"
 }

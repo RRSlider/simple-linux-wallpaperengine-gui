@@ -2,7 +2,7 @@
     "app_title": "Linux Wallpaper Engine GUI",
     "control_tab": "Control",
     "local_library_tab": "Biblioteca local",
-    "settings_tab": "Configuración",
+    "settings_tab": "Ajustes",
     "main_controls_frame": "Controles principales",
     "wallpaper_id_path_label": "ID/Ruta del fondo:",
     "screen_label": "Pantalla:",
@@ -77,5 +77,18 @@
     "properties_filter_placeholder": "Filtrar propiedades...",
     "properties_select_placeholder": "Seleccionar propiedad...",
     "apply_property_button": "Aplicar",
-    "property_value_placeholder": "Valor"
+    "property_value_placeholder": "Valor",
+    "favorites": "Favoritos",
+    "reverse_order": "Invertir orden",
+    "playing": "En uso",
+    "double_click": "Doble clic para aplicar y guardar",
+    "starting": "Iniciando…",
+    "stop_error": "Error al cerrar. Consulta el registro.",
+    "unmute": "Activar sonido",
+    "react_output": "Reaccionar al audio del sistema en fondos web",
+    "react_hint": "Comparte niveles de frecuencia de la salida estéreo. No usa el micrófono.",
+    "idle_visuals": "Mostrar animación en reposo",
+    "idle_hint": "Muestra barras o un vídeo de fondo en los dos visualizadores independientes.",
+    "sort_title": "Nombre",
+    "sort_date": "Fecha de suscripción"
 }

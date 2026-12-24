@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <title>Simple Wallpaper Engine</title>
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2=".7" y2="1">
+      <stop stop-color="#343078"/>
+      <stop offset=".6" stop-color="#7066df"/>
+      <stop offset="1" stop-color="#c491f2"/>
+    </linearGradient>
+    <linearGradient id="ridge" x1="0" y1="0" x2="1" y2=".2">
+      <stop stop-color="#64dbc7"/>
+      <stop offset="1" stop-color="#a6f4dd"/>
+    </linearGradient>
+    <linearGradient id="wave" x1="0" y1=".2" x2="1" y2="1">
+      <stop stop-color="#2e55bb"/>
+      <stop offset="1" stop-color="#142655"/>
+    </linearGradient>
+  </defs>
+  <rect x="6" y="6" width="116" height="116" rx="29" fill="url(#sky)"/>
+  <circle cx="85" cy="43" r="15" fill="#ffe1a1"/>
+  <path d="M6 78 35 51Q42 44 50 51L88 85 122 77V93Q122 122 93 122H35Q6 122 6 93Z" fill="#98baff"/>
+  <path d="M6 90Q34 98 67 76Q96 56 122 67V93Q122 122 93 122H35Q6 122 6 93Z" fill="url(#ridge)"/>
+  <path d="M6 89Q34 77 64 90Q97 104 122 80V93Q122 122 93 122H35Q6 122 6 93Z" fill="url(#wave)"/>
+</svg>

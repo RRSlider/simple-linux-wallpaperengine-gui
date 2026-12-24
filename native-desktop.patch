@@ -1,0 +1,11 @@
+--- a/src/WallpaperEngine/Render/Drivers/Output/WaylandOutputViewport.cpp
++++ b/src/WallpaperEngine/Render/Drivers/Output/WaylandOutputViewport.cpp
+@@ -181,7 +181,7 @@
+     }
+ 
+     layerSurface = zwlr_layer_shell_v1_get_layer_surface (
+-	m_driver->getWaylandContext ()->layerShell, surface, output, wlrLayer, "linux-wallpaperengine"
++	m_driver->getWaylandContext ()->layerShell, surface, output, wlrLayer, "desktop"
+     );
+ 
+     if (!layerSurface) {

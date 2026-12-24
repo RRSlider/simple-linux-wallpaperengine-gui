@@ -78,5 +78,18 @@
     "properties_filter_placeholder": "Фильтр свойств...",
     "properties_select_placeholder": "Выберите свойство...",
     "apply_property_button": "Применить",
-    "property_value_placeholder": "Значение"
+    "property_value_placeholder": "Значение",
+    "favorites": "Избранное",
+    "reverse_order": "Обратный порядок",
+    "playing": "Сейчас",
+    "double_click": "Двойной щелчок для применения и сохранения",
+    "starting": "Запуск…",
+    "stop_error": "Ошибка остановки. Проверьте журнал.",
+    "unmute": "Включить звук",
+    "react_output": "Реакция веб-обоев на звук системы",
+    "react_hint": "Передаёт уровни частот стереовыхода без микрофона.",
+    "idle_visuals": "Анимация в тишине",
+    "idle_hint": "Показывает полосы или фоновое видео в двух отдельных визуализаторах.",
+    "sort_title": "Название",
+    "sort_date": "Дата подписки"
 }
